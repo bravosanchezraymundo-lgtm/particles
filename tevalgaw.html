@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Hand Particles</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: black; }
+        video { display: none; } /* Ocultamos la cámara */
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+</head>
+<body>
+    <video id="input-video"></video>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- Configuración de Three.js ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+        camera.position.z = 5;
+
+        // --- Partículas ---
+        const particleCount = 2000;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const colors = new Float32Array(particleCount * 3);
+
+        for (let i = 0; i < particleCount * 3; i++) {
+            positions[i] = (Math.random() - 0.5) * 5;
+            colors[i] = Math.random();
+        }
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        const material = new THREE.PointsMaterial({ size: 0.05, vertexColors: true, blending: THREE.AdditiveBlending });
+        const particleSystem = new THREE.Points(geometry, material);
+        scene.add(particleSystem);
+
+        // --- Lógica de formas ---
+        const getSphere = (i) => {
+            const phi = Math.acos(-1 + (2 * i) / particleCount);
+            const theta = Math.sqrt(particleCount * Math.PI) * phi;
+            return new THREE.Vector3(Math.cos(theta) * Math.sin(phi), Math.sin(theta) * Math.sin(phi), Math.cos(phi));
+        };
+
+        let currentShape = 'sphere';
+
+        // --- MediaPipe Hand Tracking ---
+        const videoElement = document.getElementById('input-video');
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5 });
+        
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                
+                // Posición (dedo índice)
+                const x = (hand[8].x - 0.5) * 10;
+                const y = -(hand[8].y - 0.5) * 10;
+                particleSystem.position.set(x, y, 0);
+
+                // Cambiar forma (si el pulgar está cerca del meñique)
+                const dist = Math.hypot(hand[4].x - hand[20].x, hand[4].y - hand[20].y);
+                currentShape = dist < 0.1 ? 'sphere' : 'random';
+            }
+        });
+
+        const cameraStream = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+        cameraStream.start();
+
+        // --- Animación ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const pos = geometry.attributes.position;
+            for (let i = 0; i < particleCount; i++) {
+                if (currentShape === 'sphere') {
+                    const target = getSphere(i);
+                    pos.array[i*3] += (target.x - pos.array[i*3]) * 0.1;
+                    pos.array[i*3+1] += (target.y - pos.array[i*3+1]) * 0.1;
+                    pos.array[i*3+2] += (target.z - pos.array[i*3+2]) * 0.1;
+                } else {
+                    pos.array[i*3] += (Math.random() - 0.5) * 0.05;
+                    pos.array[i*3+1] += (Math.random() - 0.5) * 0.05;
+                }
+            }
+            pos.needsUpdate = true;
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
